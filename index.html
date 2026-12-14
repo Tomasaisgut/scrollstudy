@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#6b4eff">
+<meta name="apple-mobile-web-app-title" content="ScrollStudy">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>ScrollStudy</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;background:#f4f2ff;color:#111;font:17px/1.45 -apple-system,system-ui,Segoe UI,Roboto,sans-serif;-webkit-text-size-adjust:100%}
+  main{max-width:480px;margin:0 auto;padding:max(20px,env(safe-area-inset-top)) 16px max(28px,env(safe-area-inset-bottom))}
+  .top{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+  .brand{font-weight:700;font-size:19px}
+  .link{background:none;border:0;color:#6b4eff;font:inherit;font-size:15px;padding:6px 0;cursor:pointer;width:auto;margin:0}
+  .card{background:#fff;border-radius:20px;padding:20px;box-shadow:0 6px 24px rgba(40,20,120,.08)}
+  .tag{font-size:12px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:#6b4eff;margin-bottom:6px}
+  h1{font-size:21px;line-height:1.3;margin:0 0 16px}
+  h2{font-size:17px;margin:0 0 4px}
+  button{display:block;width:100%;font:inherit;text-align:left;cursor:pointer;color:#111;background:#fafafe;border:1.5px solid #e3e3ea;border-radius:14px;padding:14px 15px;margin:0 0 10px;-webkit-tap-highlight-color:transparent}
+  button:disabled{cursor:default}
+  .right{background:#e8f8ee;border-color:#22a55a}
+  .wrong{background:#fdecec;border-color:#d64545}
+  .primary{background:#6b4eff;border-color:#6b4eff;color:#fff;font-weight:600;text-align:center}
+  .ghost{background:transparent;text-align:center}
+  .explain{background:#f4f2ff;border-radius:14px;padding:12px 14px;margin:4px 0 12px;font-size:15px}
+  .help{border-top:1px solid #eee;margin-top:14px;padding-top:14px}
+  .m{padding:10px 13px;border-radius:14px;margin:0 0 8px;font-size:15px;white-space:pre-wrap}
+  .u{background:#6b4eff;color:#fff;margin-left:44px}
+  .a{background:#f1f1f5;margin-right:44px}
+  .ask{display:flex;gap:8px}
+  .ask button{width:auto;margin:0;text-align:center}
+  input,textarea,select{width:100%;font:inherit;font-size:16px;padding:12px 13px;border:1.5px solid #e3e3ea;border-radius:12px;background:#fff;color:#111}
+  textarea{min-height:80px;resize:vertical}
+  input:focus,textarea:focus{outline:none;border-color:#6b4eff}
+  label{display:block;font-weight:600;font-size:14px;margin:16px 0 6px}
+  .hint{color:#666;font-size:13px;margin-top:5px}
+  .muted{color:#666;font-size:15px}
+  .err{color:#b42318}
+  .stats{display:flex;justify-content:space-around;text-align:center;margin-top:14px}
+  .stats b{display:block;font-size:22px}
+  .saved{color:#22a55a;text-align:center;font-size:14px;min-height:20px}
+  .hidden{display:none}
+</style>
+</head>
+<body>
+<main>
+  <div class="top">
+    <div class="brand">📚 ScrollStudy</div>
+    <button class="link" id="navBtn">Settings</button>
+  </div>
+  <div id="view"></div>
+</main>
+
+<script>
+// ScrollStudy for iPhone: a study-question page that an iPhone Shortcuts
+// automation opens when you open Instagram or TikTok.
+//
+// No build step and no server: it calls the Claude Messages API over HTTPS
+// with fetch, using the key the user saves on their own phone.
+
+const API_URL = "https://api.anthropic.com/v1/messages";
+const MODEL = "claude-opus-5-5";
+const APP_LINKS = { instagram: "instagram://", tiktok: "snssdk1233://" };
+
+const params = new URLSearchParams(location.search);
+const returnApp = (params.get("app") || "").toLowerCase();
+
+// ---------- storage ----------
+const store = {
+  get(k, d) { try { const v = localStorage.getItem("ss_" + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { localStorage.setItem("ss_" + k, JSON.stringify(v)); },
+};
+const settings = () => ({
+  topic: store.get("topic", ""),
+  notes: store.get("notes", ""),
+  apiKey: store.get("apiKey", ""),
+  cards: store.get("cards", ""),
+  strict: store.get("strict", false),
+});
+
+// ---------- tiny DOM helper ----------
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "on") for (const [ev, fn] of Object.entries(v)) e.addEventListener(ev, fn);
+    else if (k === "class") e.className = v;
+    else e.setAttribute(k, v);
+  }
+  for (const kid of kids) if (kid != null) e.append(kid);
+  return e;
+}
+const view = document.getElementById("view");
+const navBtn = document.getElementById("navBtn");
+
+// ---------- Claude API ----------
+async function callClaude(body) {
+  const { apiKey } = settings();
+  const res = await fetch(API_URL, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-api-key": apiKey,
+      "anthropic-version": "2026-10-21",
+      "anthropic-beta": "server-side-fallback-2026-07-01",
+      "anthropic-dangerous-direct-browser-access": "true",
+    },
+    // If a safety classifier declines, the API retries on a fallback model.
+    body: JSON.stringify({ model: MODEL, fallbacks: "default", ...body }),
+  });
+  if (!res.ok) {
+    if (res.status === 401) throw new Error("Your API key was rejected. Check it in Settings.");
+    if (res.status === 429) throw new Error("Too many requests right now. Try again in a minute.");
+    let msg = "AI error " + res.status;
+    try { const j = await res.json(); if (j?.error?.message) msg += ": " + j.error.message; } catch {}
+    throw new Error(msg);
+  }
+  const data = await res.json();
+  if (data.stop_reason === "refusal") throw new Error("The AI declined this request. Try rephrasing your topic.");
+  return data.content.filter((b) => b.type === "text").map((b) => b.text).join("");
+}
+
+const QUESTION_SCHEMA = {
+  type: "object", additionalProperties: false, required: ["questions"],
+  properties: { questions: { type: "array", items: {
+    type: "object", additionalProperties: false,
+    required: ["question", "choices", "answer_index", "explanation"],
+    properties: {
+      question: { type: "string" },
+      choices: { type: "array", items: { type: "string" } },
+      answer_index: { type: "integer" },
+      explanation: { type: "string" },
+    },
+  } } },
+};
+
+async function generateQuestions() {
+  const s = settings();
+  const asked = store.get("asked", []);
+  const prompt =
+    `Write 8 multiple-choice study questions about: ${s.topic}\n\n` +
+    (s.notes.trim() ? `Base them on these notes from the student:\n<notes>\n${s.notes.slice(0, 20000)}\n</notes>\n\n` : "") +
+    `Each question has exactly 4 choices and one correct answer (answer_index is 0-3). ` +
+    `Keep each question short enough to read in about 10 seconds on a phone. ` +
+    `Mix recall and understanding. The explanation is 1-2 sentences.` +
+    (asked.length ? `\n\nDo not repeat these earlier questions:\n- ${asked.slice(-30).join("\n- ")}` : "");
+  const text = await callClaude({
+    max_tokens: 16000,
+    output_config: { effort: "low", format: { type: "json_schema", schema: QUESTION_SCHEMA } },
+    messages: [{ role: "user", content: prompt }],
+  });
+  return JSON.parse(text).questions.filter(
+    (q) => Array.isArray(q.choices) && q.choices.length >= 2 && q.answer_index >= 0 && q.answer_index < q.choices.length
+  );
+}
+
+async function tutorReply(q, history) {
+  const s = settings();
+  const system =
+    `You are a friendly, concise study tutor in a phone app. The student is studying: ${s.topic || "a topic of their choice"}. ` +
+    `They were asked this quiz question:\n${q.question}\n` +
+    (q.choices ? `Choices:\n${q.choices.map((c, i) => `${"ABCD"[i] || i + 1}. ${c}`).join("\n")}\n` : "") +
+    `Help them reason it out. Give a hint first rather than the answer, unless they ask for the answer directly. ` +
+    `Keep replies under 120 words, plain text, no markdown headings.`;
+  return callClaude({ max_tokens: 16000, output_config: { effort: "medium" }, system, messages: history });
+}
+
+// ---------- question queue ----------
+let refilling = null;
+function refill() {
+  const s = settings();
+  if (!s.apiKey || !s.topic || refilling) return refilling;
+  refilling = generateQuestions()
+    .then((qs) => {
+      const key = s.topic + "\n" + s.notes;
+      const queue = store.get("queueKey", "") === key ? store.get("queue", []) : [];
+      store.set("queue", queue.concat(qs));
+      store.set("queueKey", key);
+    })
+    .finally(() => (refilling = null));
+  return refilling;
+}
+
+function flashcards() {
+  return settings().cards.split("\n").map((l) => l.split("|"))
+    .filter((p) => p.length >= 2 && p[0].trim() && p[1].trim())
+    .map(([q, ...a]) => ({ question: q.trim(), answer: a.join("|").trim(), flash: true }));
+}
+
+async function nextQuestion() {
+  const s = settings();
+  if (s.apiKey && s.topic) {
+    const key = s.topic + "\n" + s.notes;
+    if (store.get("queueKey", "") !== key || !store.get("queue", []).length) await refill();
+    const queue = store.get("queue", []);
+    const q = queue.shift();
+    store.set("queue", queue);
+    if (q) {
+      store.set("asked", store.get("asked", []).concat(q.question).slice(-60));
+      if (queue.length < 3) refill()?.catch(() => {}); // stay a few questions ahead
+      return q;
+    }
+  }
+  const cards = flashcards();
+  if (cards.length) return cards[Math.floor(Math.random() * cards.length)];
+  return null;
+}
+
+function record(correct) {
+  const st = store.get("stats", { answered: 0, correct: 0 });
+  st.answered++; if (correct) st.correct++;
+  store.set("stats", st);
+}
+
+// ---------- screens ----------
+function backButton(label = "Back to scrolling →") {
+  const target = APP_LINKS[returnApp];
+  return el("button", { class: "primary", on: { click: () => {
+    if (target) location.href = target;
+    else showQuiz();
+  } } }, target ? label : "Next question →");
+}
+
+async function showQuiz() {
+  navBtn.textContent = "Settings";
+  navBtn.onclick = () => showSettings();
+  const card = el("div", { class: "card" }, el("p", { class: "muted" }, "Loading your question…"));
+  view.replaceChildren(card);
+
+  let q;
+  try { q = await nextQuestion(); }
+  catch (e) {
+    card.replaceChildren(el("div", { class: "tag" }, "Couldn't load a question"), el("p", { class: "err" }, e.message), backButton());
+    return;
+  }
+  if (!q) { showSettings(true); return; }
+
+  const s = settings();
+  const footer = el("div");
+  if (!s.strict && APP_LINKS[returnApp]) footer.append(el("button", { class: "ghost", on: { click: () => (location.href = APP_LINKS[returnApp]) } }, "Skip"));
+
+  card.replaceChildren(el("div", { class: "tag" }, "Study break · " + (s.topic && !q.flash ? s.topic : "your flashcards")), el("h1", {}, q.question));
+
+  if (q.flash) {
+    const reveal = el("button", { class: "primary", on: { click: () => {
+      reveal.replaceWith(
+        el("div", { class: "explain" }, q.answer),
+        el("button", { class: "right", on: { click: () => { record(true); finish(); } } }, "✅ Got it"),
+        el("button", { class: "wrong", on: { click: () => { record(false); finish(); } } }, "❌ Missed it"));
+      footer.replaceChildren();
+    } } }, "Show answer");
+    const finish = () => { card.querySelectorAll(".right,.wrong").forEach((b) => (b.disabled = true)); footer.replaceChildren(backButton()); };
+    card.append(reveal, footer);
+  } else {
+    const buttons = q.choices.map((c, i) => el("button", { on: { click: () => choose(i) } }, `${"ABCD"[i] || i + 1}. ${c}`));
+    const choose = (i) => {
+      const correct = i === q.answer_index;
+      record(correct);
+      buttons.forEach((b, j) => {
+        b.disabled = true;
+        if (j === q.answer_index) b.classList.add("right");
+        else if (j === i) b.classList.add("wrong");
+      });
+      buttons[buttons.length - 1].after(el("div", { class: "explain" }, (correct ? "✅ Correct! " : "❌ Not quite. ") + q.explanation));
+      footer.replaceChildren(backButton());
+    };
+    card.append(...buttons, footer);
+  }
+  card.append(helpArea(q));
+}
+
+function helpArea(q) {
+  const history = [];
+  const msgs = el("div");
+  const input = el("input", { placeholder: "Ask the tutor for a hint…", enterkeyhint: "send" });
+  const send = el("button", { class: "primary" }, "Ask");
+  const box = el("div", { class: "help" }, el("div", { class: "tag" }, "AI tutor"), msgs, el("div", { class: "ask" }, input, send));
+  const toggle = el("button", { class: "ghost", on: { click: () => {
+    if (!settings().apiKey) { toggle.replaceWith(el("p", { class: "muted" }, "Add a Claude API key in Settings to use the tutor.")); return; }
+    toggle.replaceWith(box); input.focus();
+  } } }, "🤔 Need help?");
+
+  async function ask() {
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = "";
+    history.push({ role: "user", content: text });
+    msgs.append(el("div", { class: "m u" }, text));
+    const pending = el("div", { class: "m a muted" }, "Thinking…");
+    msgs.append(pending);
+    send.disabled = true;
+    try {
+      const reply = await tutorReply(q, history);
+      history.push({ role: "assistant", content: reply });
+      pending.replaceWith(el("div", { class: "m a" }, reply));
+    } catch (e) {
+      history.pop();
+      pending.replaceWith(el("div", { class: "m a err" }, e.message));
+    }
+    send.disabled = false;
+    box.scrollIntoView({ block: "end", behavior: "smooth" });
+  }
+  send.addEventListener("click", ask);
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") ask(); });
+  return el("div", {}, toggle);
+}
+
+function showSettings(firstRun = false) {
+  navBtn.textContent = "Quiz me";
+  navBtn.onclick = showQuiz;
+  const s = settings();
+  const st = store.get("stats", { answered: 0, correct: 0 });
+  const f = (id, tag, attrs = {}) => { const e = el(tag, { id, ...attrs }); e.value = s[id] ?? ""; return e; };
+  const topic = f("topic", "input", { placeholder: "e.g. AP Biology – cell respiration" });
+  const notes = f("notes", "textarea", { placeholder: "Paste class notes so questions match what you're learning" });
+  const apiKey = f("apiKey", "input", { type: "password", placeholder: "sk-ant-…", autocomplete: "off", autocapitalize: "off" });
+  const cards = f("cards", "textarea", { placeholder: "One per line:  question | answer" });
+  const strict = el("input", { type: "checkbox", id: "strict", style: "width:auto;margin-right:8px" });
+  strict.checked = !!s.strict;
+  const saved = el("div", { class: "saved" });
+
+  view.replaceChildren(el("div", { class: "card" },
+    firstRun ? el("p", { class: "muted" }, "Set a topic and API key, or add your own flashcards, to get questions.") : null,
+    el("label", { for: "topic" }, "What are you studying?"), topic,
+    el("label", { for: "notes" }, "Your notes (optional)"), notes,
+    el("label", { for: "apiKey" }, "Claude API key"), apiKey,
+    el("div", { class: "hint" }, "Powers AI questions and the tutor. Saved only on this phone. Get one at console.anthropic.com."),
+    el("label", { for: "cards" }, "Own flashcards (free, no key needed)"), cards,
+    el("label", {}, strict, "Strict mode (no Skip button)"),
+    el("button", { class: "primary", style: "margin-top:18px", on: { click: () => {
+      const oldKey = s.topic + "\n" + s.notes;
+      store.set("topic", topic.value.trim());
+      store.set("notes", notes.value);
+      store.set("apiKey", apiKey.value.trim());
+      store.set("cards", cards.value);
+      store.set("strict", strict.checked);
+      if (oldKey !== topic.value.trim() + "\n" + notes.value) store.set("queue", []);
+      saved.textContent = "Saved ✓";
+      refill()?.catch(() => {});
+      setTimeout(() => (saved.textContent = ""), 2000);
+    } } }, "Save"),
+    saved,
+    el("div", { class: "stats" },
+      el("div", {}, el("b", {}, String(st.answered)), "answered"),
+      el("div", {}, el("b", {}, st.answered ? Math.round((100 * st.correct) / st.answered) + "%" : "–"), "correct"))
+  ));
+}
+
+// First visit with nothing set up → settings. Otherwise straight to a question.
+const s0 = settings();
+if ((!s0.apiKey || !s0.topic) && !flashcards().length) showSettings(true);
+else showQuiz();
+</script>
+</body>
+</html>
