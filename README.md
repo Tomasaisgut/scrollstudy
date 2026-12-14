@@ -19,8 +19,11 @@ The app is two files, `index.html` and `icon-180.png`. They need a web address y
 ## Part 2: Set up the app on your iPhone
 
 1. Open your address in **Safari** on your iPhone.
-2. Enter your topic and, if you want AI, your Claude API key. You can also add flashcards. Tap **Save**.
-3. Tap **Quiz me** to check it works.
+2. Add something to study. Any of these works:
+   - **Study material:** paste class notes, tap **📄 Add a PDF**, or tap **▶️ Add a YouTube video** and paste its transcript. ScrollStudy makes free fill-in-the-blank questions from this, with no API key needed.
+   - **Flashcards:** one per line, `question | answer`.
+   - **AI (optional, paid):** a Claude API key from console.anthropic.com unlocks AI-written questions on any topic, the **🤔 Need help?** tutor, the **🧭 study coach** that helps you work out what to study, and reading scanned PDFs.
+3. Tap **Save and quiz me →** to check it works.
 
 > Do the setup in Safari, not in a Home Screen icon. iPhones keep Home Screen web apps' settings separate from Safari's, and the automation opens Safari.
 
@@ -57,6 +60,7 @@ Change `10` in step 5 to quiz more or less often. For example, `5` means at most
 
 ## What to know
 - **It quizzes you when you open Instagram, not mid-scroll.** iPhones don't let any app (free or paid) see scrolling or pop up over Instagram.
-- **AI questions and the tutor** use your own Claude API key, which is saved only on your phone. **Flashcard mode** is free and needs no key.
+- **Free without a key:** questions from your notes, PDFs and YouTube transcripts, plus flashcards. **AI features** use your own Claude API key, which is saved only on your phone.
+- **YouTube transcripts** have to be copied from YouTube by hand. YouTube doesn't let other apps download them.
 - **Sharing it:** send anyone your link plus this guide and it works for them too, on any iPhone, anywhere. It never touches Instagram's app, servers or your account, so it doesn't break Instagram's rules.
 - **Not tested on a real iPhone yet.** If "Back to scrolling" doesn't open Instagram or TikTok, or a Shortcuts step looks different on your phone, tell me what you see.
